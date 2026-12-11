@@ -40,7 +40,13 @@ const GAS_BRIDGE_URL ="https://script.google.com/macros/s/AKfycbwFpECIwbI3542oe2
 const ROLES = ["Parent","Instructor","Organizer"], TYPES = ["Regular Class","Class Cancelled","Additional Class","Special Class","Compensation Class"];
 const STATUSES = ["Present","Absent","Late","Leave","Trial Class"];
 const BELTS = {WHITE:"#cfd5df",YELLOW:"#f2c11d",ORANGE:"#ee7d1a",GREEN:"#23864a",BLUE:"#1f4fa3",PURPLE:"#6b3fa0",BROWN:"#7a4a28",BLACK:"#111"};
-let idToken = "", role = "Parent", state = {}, googleClientId = "", bridgeReady = false, requestNo = 0;
+let idToken = "";
+let role = "Parent";
+let state = {};
+let googleClientId = "";
+let bridgeReady = false;
+let bridgeOrigin = "";
+let requestNo = 0;
 const pending = new Map();
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -63,32 +69,109 @@ function onGoogleCredential(response){
   if(!response || !response.credential){say("Google did not return a sign-in token. Please try again.",true);return;}
   idToken=response.credential;$("signin").hidden=true;tabs();open_();
 }
-function bridgeCall(action,data){
-  return new Promise((resolve,reject)=>{
-    if(!bridgeReady){reject(new Error("The secure Apps Script bridge is not ready. Reload the page and check the bridge URL."));return;}
-    const requestId=String(++requestNo);
-    pending.set(requestId,{resolve,reject});
-    $("bridge").contentWindow.postMessage({type:"PORTAL_API_REQUEST",requestId,action,data:data||{},idToken},"*");
-    setTimeout(()=>{if(pending.has(requestId)){pending.delete(requestId);reject(new Error("The server did not respond. Check the Apps Script deployment and allowed website origins."));}},30000);
+function bridgeCall(action, data) {
+  return new Promise((resolve, reject) => {
+
+    if (!bridgeReady || !bridgeOrigin) {
+      reject(new Error("Attendance service is not connected. Please reload."));
+      return;
+    }
+
+    const requestId = String(++requestNo);
+
+    pending.set(requestId, { resolve, reject });
+
+    $("bridge").contentWindow.postMessage(
+      {
+        type: "PORTAL_API_REQUEST",
+        requestId,
+        action,
+        data: data || {},
+        idToken
+      },
+      bridgeOrigin
+    );
+
+    setTimeout(() => {
+      if (pending.has(requestId)) {
+        pending.delete(requestId);
+        reject(new Error("Attendance server timeout. Check Apps Script deployment."));
+      }
+    }, 30000);
+
   });
 }
-window.addEventListener("message",event=>{
-  if(event.source!==$("bridge").contentWindow)return;
-  const m=event.data||{};
-  if(m.type==="PORTAL_BRIDGE_READY"){
-    bridgeReady=true;googleClientId=m.clientId||"";
-    if(!googleClientId){$("authHint").textContent="Google login is not configured. Add GOOGLE_CLIENT_ID in Apps Script Script Properties.";return;}
-    initGoogle();return;
+window.addEventListener("message", event => {
+
+  if (event.source !== $("bridge").contentWindow) return;
+
+  const m = event.data || {};
+
+  if (m.type === "PORTAL_BRIDGE_READY") {
+
+    bridgeOrigin = event.origin;
+    bridgeReady = true;
+
+    googleClientId = m.clientId || "";
+
+    if (!googleClientId) {
+      $("authHint").textContent =
+        "Google login is not configured. Check GOOGLE_CLIENT_ID.";
+      return;
+    }
+
+    initGoogle();
+    return;
   }
+
+  if (!bridgeReady || event.origin !== bridgeOrigin) return;
+
+  if (m.type === "PORTAL_API_RESULT") {
+
+    const requestId = String(m.requestId);
+    const p = pending.get(requestId);
+
+    if (!p) return;
+
+    pending.delete(requestId);
+
+    if (m.ok) {
+      p.resolve(m.data);
+    } else {
+      p.reject(new Error(m.error || "Server request failed."));
+    }
+  }
+
+});
+	
   if(m.type==="PORTAL_API_RESULT"){
     const p=pending.get(String(m.requestId));if(!p)return;pending.delete(String(m.requestId));
     if(m.ok)p.resolve(m.data);else p.reject(new Error(m.error||"Server request failed."));
   }
 });
-function loadBridge(){
-  if(GAS_BRIDGE_URL.indexOf("PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE")!==-1){$("authHint").textContent="Setup required: paste your deployed Apps Script Web App URL into GAS_BRIDGE_URL in index.html.";return;}
-  $("bridge").addEventListener("load",()=>$("bridge").contentWindow.postMessage({type:"PORTAL_HELLO"},"*"),{once:true});
-  $("bridge").src=GAS_BRIDGE_URL;
+function loadBridge() {
+
+  if (!GAS_BRIDGE_URL.endsWith("?bridge=1")) {
+    $("authHint").textContent =
+      "Check the Apps Script bridge URL.";
+    return;
+  }
+
+  const iframe = $("bridge");
+
+  iframe.onload = () => {
+    iframe.contentWindow.postMessage(
+      { type: "PORTAL_HELLO" },
+      "*"
+    );
+  };
+
+  iframe.onerror = () => {
+    $("authHint").textContent =
+      "Unable to load the attendance service. Check deployment.";
+  };
+
+  iframe.src = GAS_BRIDGE_URL;
 }
 async function open_(){
   tabs();$("view").innerHTML="";state={};if(!idToken)return;
