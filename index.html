@@ -69,28 +69,24 @@ function onGoogleCredential(response){
   if(!response || !response.credential){say("Google did not return a sign-in token. Please try again.",true);return;}
   idToken=response.credential;$("signin").hidden=true;tabs();open_();
 }
+
 function bridgeCall(action, data) {
   return new Promise((resolve, reject) => {
-
     if (!bridgeReady || !bridgeOrigin) {
-      reject(new Error("Attendance service is not connected. Please reload."));
+      reject(new Error("Attendance service is not connected. Reload the page."));
       return;
     }
 
     const requestId = String(++requestNo);
-
     pending.set(requestId, { resolve, reject });
 
-    $("bridge").contentWindow.postMessage(
-      {
-        type: "PORTAL_API_REQUEST",
-        requestId,
-        action,
-        data: data || {},
-        idToken
-      },
-      bridgeOrigin
-    );
+    $("bridge").contentWindow.postMessage({
+      type: "PORTAL_API_REQUEST",
+      requestId,
+      action,
+      data: data || {},
+      idToken
+    }, bridgeOrigin);
 
     setTimeout(() => {
       if (pending.has(requestId)) {
@@ -98,20 +94,26 @@ function bridgeCall(action, data) {
         reject(new Error("Attendance server timeout. Check Apps Script deployment."));
       }
     }, 30000);
-
   });
 }
-window.addEventListener("message", event => {
 
+window.addEventListener("message", event => {
   if (event.source !== $("bridge").contentWindow) return;
 
   const m = event.data || {};
 
   if (m.type === "PORTAL_BRIDGE_READY") {
+    const origin = new URL(event.origin);
+
+    if (origin.protocol !== "https:" ||
+        !(origin.hostname.endsWith(".googleusercontent.com") ||
+          origin.hostname === "script.google.com")) {
+      say("Invalid attendance bridge origin.", true);
+      return;
+    }
 
     bridgeOrigin = event.origin;
     bridgeReady = true;
-
     googleClientId = m.clientId || "";
 
     if (!googleClientId) {
@@ -127,7 +129,6 @@ window.addEventListener("message", event => {
   if (!bridgeReady || event.origin !== bridgeOrigin) return;
 
   if (m.type === "PORTAL_API_RESULT") {
-
     const requestId = String(m.requestId);
     const p = pending.get(requestId);
 
@@ -141,19 +142,12 @@ window.addEventListener("message", event => {
       p.reject(new Error(m.error || "Server request failed."));
     }
   }
+});
 
-});
-	
-  if(m.type==="PORTAL_API_RESULT"){
-    const p=pending.get(String(m.requestId));if(!p)return;pending.delete(String(m.requestId));
-    if(m.ok)p.resolve(m.data);else p.reject(new Error(m.error||"Server request failed."));
-  }
-});
 function loadBridge() {
-
-  if (!GAS_BRIDGE_URL.endsWith("?bridge=1")) {
-    $("authHint").textContent =
-      "Check the Apps Script bridge URL.";
+  if (!GAS_BRIDGE_URL ||
+      !GAS_BRIDGE_URL.includes("/exec")) {
+    $("authHint").textContent = "Invalid Apps Script deployment URL.";
     return;
   }
 
@@ -168,7 +162,7 @@ function loadBridge() {
 
   iframe.onerror = () => {
     $("authHint").textContent =
-      "Unable to load the attendance service. Check deployment.";
+      "Unable to load the attendance service.";
   };
 
   iframe.src = GAS_BRIDGE_URL;
