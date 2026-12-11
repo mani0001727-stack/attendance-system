@@ -7,126 +7,142 @@
 <style>
 :root{--ink:#101b2d;--mat:#1f4fa3;--red:#c8352b;--bg:#f2f4f8;--line:#d9dfe9;--mute:#617089}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px Barlow,Arial,sans-serif}
-header{background:var(--ink);color:#fff;padding:26px 16px;border-bottom:8px solid var(--red)}
-header div,main{max-width:900px;margin:auto}h1,h2,h3{font-family:'Barlow Condensed',sans-serif;margin:0 0 10px}h1{font-size:34px}
-main{padding:16px}.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+header{background:var(--ink);color:#fff;padding:26px 16px;border-bottom:8px solid var(--red)}header div,main{max-width:900px;margin:auto}
+h1,h2,h3{font-family:'Barlow Condensed',sans-serif;margin:0 0 10px}h1{font-size:34px}main{padding:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
 button,input,select,textarea{font:inherit;border:1px solid var(--line);border-radius:8px;padding:9px 13px;background:#fff;color:var(--ink)}
 input,select,textarea{width:100%;margin:4px 0 10px}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5}
 .main,button[aria-pressed=true]{background:var(--mat);border-color:var(--mat);color:#fff}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-.student{border-left:7px solid var(--belt,#cfd5df);padding:10px 12px;margin:10px 0;background:#f8f9fc;border-radius:0 10px 10px 0}
-.student .bar{margin:8px 0 0;gap:5px}.student button{font-size:13px;padding:7px 10px}
-.leave{text-decoration:line-through;color:var(--mute)}small{color:var(--mute)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}.student{border-left:7px solid var(--belt,#cfd5df);padding:10px 12px;margin:10px 0;background:#f8f9fc;border-radius:0 10px 10px 0}
+.student .bar{margin:8px 0 0;gap:5px}.student button{font-size:13px;padding:7px 10px}.leave{text-decoration:line-through;color:var(--mute)}small{color:var(--mute)}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px;border-bottom:1px solid var(--line)}.scroll{overflow:auto}
 #msg{position:sticky;top:0;padding:11px;border-radius:8px;background:#e5eefc;margin-bottom:10px}#msg:empty{display:none}#msg.error{background:#fdeaea;color:#8f2019}
-:focus-visible{outline:3px solid var(--red)}
+:focus-visible{outline:3px solid var(--red)}#bridge{position:absolute;width:1px;height:1px;left:-10000px;border:0}
 </style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <header><div><h1>Goshin Isshinryu Karate India</h1>Attendance for all branches</div></header>
 <main>
-  <div class="bar" id="tabs"></div>
-  <div id="msg" role="status"></div>
-  <div class="card" id="signin">Choose Parent, Instructor or Organizer above, then sign in with a code sent to your Gmail.<label>Gmail address<input type="email" id="email" autocomplete="email"></label><button type="button" data-act="send">Email me a code</button><label style="display:block;margin-top:12px">6-digit code<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label><button type="button" class="main" data-act="verify">Sign in</button></div>
+  <div class="bar" id="tabs"></div><div id="msg" role="status" aria-live="polite"></div>
+  <section class="card" id="signin">
+    <p>Choose Parent, Instructor or Organizer, then continue with your Google account.</p>
+    <div id="googleButton"></div>
+    <p><small id="authHint">Connecting securely to the attendance service…</small></p>
+  </section>
   <div id="view"></div>
 </main>
 <footer style="text-align:center;padding:20px;color:var(--mute)">Developed by Manikandan Sekar</footer>
+<iframe id="bridge" title="Secure attendance service" aria-hidden="true"></iframe>
 <script>
+// Replace this with the deployed Apps Script Web App URL ending in /exec?bridge=1.
+const GAS_BRIDGE_URL = "https://script.google.com/macros/s/AKfycbwFpECIwbI3542oe2mqchSnsBa90rcNjLaVyXj8F82IUrvDmVwIDL3a31OchgYdlkOS/exec?bridge=1";
 const ROLES = ["Parent","Instructor","Organizer"], TYPES = ["Regular Class","Class Cancelled","Additional Class","Special Class","Compensation Class"];
 const STATUSES = ["Present","Absent","Late","Leave","Trial Class"];
 const BELTS = {WHITE:"#cfd5df",YELLOW:"#f2c11d",ORANGE:"#ee7d1a",GREEN:"#23864a",BLUE:"#1f4fa3",PURPLE:"#6b3fa0",BROWN:"#7a4a28",BLACK:"#111"};
-let token = "", role = "Parent", state = {};
+let idToken = "", role = "Parent", state = {}, googleClientId = "", bridgeReady = false, requestNo = 0;
+const pending = new Map();
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const today = () => new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"});
-const opts = a => a.map(x => `<option>${esc(x)}</option>`).join("");
+const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const opts = a => (a || []).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
 const btn = (act,label,extra="") => `<button type="button" data-act="${act}" ${extra}>${label}</button>`;
-function say(text, bad){ $("msg").textContent = text; $("msg").className = bad ? "error" : ""; }
-
-const api = (action, data) => new Promise((ok, fail) => google.script.run.withSuccessHandler(ok).withFailureHandler(fail).api(action, data, token));
+function say(text,bad){$("msg").textContent=text||"";$("msg").className=bad?"error":"";}
 function tabs(){
-  $("tabs").innerHTML = ROLES.map(r => btn("role", r + " login", `data-v="${r}" aria-pressed="${r===role}"`)).join("") + (token ? btn("out","Sign out") : "");
+  $("tabs").innerHTML=ROLES.map(r=>btn("role",r+" login",`data-v="${r}" aria-pressed="${r===role}"`)).join("")+(idToken?btn("out","Sign out"):"");
+}
+function initGoogle(){
+  if(!googleClientId) return;
+  if(!window.google || !google.accounts || !google.accounts.id){setTimeout(initGoogle,300);return;}
+  google.accounts.id.initialize({client_id:googleClientId,callback:onGoogleCredential,auto_select:false});
+  $("googleButton").innerHTML="";
+  google.accounts.id.renderButton($("googleButton"),{theme:"outline",size:"large",text:"continue_with",shape:"rectangular",width:260});
+  $("authHint").textContent="Select a role above, then sign in with Google.";
+}
+function onGoogleCredential(response){
+  if(!response || !response.credential){say("Google did not return a sign-in token. Please try again.",true);return;}
+  idToken=response.credential;$("signin").hidden=true;tabs();open_();
+}
+function bridgeCall(action,data){
+  return new Promise((resolve,reject)=>{
+    if(!bridgeReady){reject(new Error("The secure Apps Script bridge is not ready. Reload the page and check the bridge URL."));return;}
+    const requestId=String(++requestNo);
+    pending.set(requestId,{resolve,reject});
+    $("bridge").contentWindow.postMessage({type:"PORTAL_API_REQUEST",requestId,action,data:data||{},idToken},"*");
+    setTimeout(()=>{if(pending.has(requestId)){pending.delete(requestId);reject(new Error("The server did not respond. Check the Apps Script deployment and allowed website origins."));}},30000);
+  });
+}
+window.addEventListener("message",event=>{
+  if(event.source!==$("bridge").contentWindow)return;
+  const m=event.data||{};
+  if(m.type==="PORTAL_BRIDGE_READY"){
+    bridgeReady=true;googleClientId=m.clientId||"";
+    if(!googleClientId){$("authHint").textContent="Google login is not configured. Add GOOGLE_CLIENT_ID in Apps Script Script Properties.";return;}
+    initGoogle();return;
+  }
+  if(m.type==="PORTAL_API_RESULT"){
+    const p=pending.get(String(m.requestId));if(!p)return;pending.delete(String(m.requestId));
+    if(m.ok)p.resolve(m.data);else p.reject(new Error(m.error||"Server request failed."));
+  }
+});
+function loadBridge(){
+  if(GAS_BRIDGE_URL.indexOf("PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE")!==-1){$("authHint").textContent="Setup required: paste your deployed Apps Script Web App URL into GAS_BRIDGE_URL in index.html.";return;}
+  $("bridge").addEventListener("load",()=>$("bridge").contentWindow.postMessage({type:"PORTAL_HELLO"},"*"),{once:true});
+  $("bridge").src=GAS_BRIDGE_URL;
 }
 async function open_(){
-  tabs(); $("view").innerHTML = ""; state = {};
-  if(!token) return;
-  const asked = role; say("Loading…");
+  tabs();$("view").innerHTML="";state={};if(!idToken)return;
+  const asked=role;say("Loading your "+asked.toLowerCase()+" portal…");
   try{
-    const d = await api("login",{role:asked});
-    if(asked !== role) return;
-    state = d; say(""); ({Parent:parentView,Instructor:instructorView,Organizer:organizerView})[role]();
+    const d=await bridgeCall("login",{role:asked});if(asked!==role)return;
+    state=d;say("");({Parent:parentView,Instructor:instructorView,Organizer:organizerView})[role]();
   }catch(e){
-    if(asked !== role) return;
-    if(!e.message.includes("NO_ACCESS")) return say(e.message, true);
-    say("This Google account doesn’t have " + role.toLowerCase() + " access yet.", true);
-    $("view").innerHTML = role === "Instructor" ? `<div class="card">Ask the academy to add your email as an instructor.</div>` :
-      `<div class="card"><h2>Request access</h2>${role==="Parent" ? `<label>Child’s student ID<input id="sid" placeholder="CGFC001"></label>` : ""}
-       <label>Your name<input id="rname"></label><label>Message<textarea id="note"></textarea></label>${btn("request","Send request",'class="main"')}</div>`;
+    if(asked!==role)return;
+    if(!String(e.message).includes("NO_ACCESS")){say(e.message,true);return;}
+    say("This Google account does not have "+role.toLowerCase()+" access yet.",true);
+    $("view").innerHTML=role==="Instructor"?`<div class="card">Ask the academy administrator to add your Google email to the instructor access list.</div>`:
+      `<div class="card"><h2>Request access</h2>${role==="Parent"?`<label>Child’s student ID<input id="sid" placeholder="CGFC001"></label>`:""}<label>Your name<input id="rname" value=""></label><label>Message<textarea id="note"></textarea></label>${btn("request","Send access request",'class="main"')}</div>`;
   }
 }
-
-const branchOpts = () => opts(state.branches);
-const reportBox = () => `<div class="card"><h2>Attendance report</h2><label>Branch<select id="rbranch"><option value="">All branches</option>${branchOpts()}</select></label><label>From<input type="date" id="from" value="${today().slice(0,8)}01"></label><label>To<input type="date" id="to" value="${today()}"></label>${btn("report","Download report")}</div>`;
-function csv(rows, name){
-  const cell = v => { let s = String(v ?? ""); if(/^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replace(/"/g,'""')}"`; };
-  const text = [["Date","Class type","Student ID","Name","Belt","Status","Branch"],...rows].map(r => r.map(cell).join(",")).join("\r\n");
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv"})); a.download = name + ".csv"; a.click();
+const branchOpts=()=>opts(state.branches||[]);
+const reportBox=()=>`<div class="card"><h2>Attendance report</h2><label>Branch<select id="rbranch"><option value="">All branches</option>${branchOpts()}</select></label><label>From<input type="date" id="from" value="${today().slice(0,8)}01"></label><label>To<input type="date" id="to" value="${today()}"></label>${btn("report","Download report")}</div>`;
+function csv(rows,name){
+  const cell=v=>{let s=String(v??"");if(/^[=+\-@]/.test(s))s="'"+s;return `"${s.replace(/"/g,'""')}"`;};
+  const text=[["Date","Class type","Student ID","Name","Belt","Status","Branch"],...(rows||[])].map(r=>r.map(cell).join(",")).join("\r\n");
+  const a=document.createElement("a"),url=URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv;charset=utf-8"}));a.href=url;a.download=name+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-
 function parentView(){
-  $("view").innerHTML = state.students.map(s => {
-    const rows = state.rows.filter(r => r[2] === s.id), held = rows.filter(r => r[5] !== "Cancelled");
-    const present = held.filter(r => r[5] === "Present").length;
-    return `<div class="card"><h2>${esc(s.name)}</h2><p>${esc(s.belt || "No")} belt. Present for ${present} of ${held.length} classes (${held.length ? Math.round(present/held.length*100) : 0}%).</p>
-    <div class="scroll"><table><tr><th>Date</th><th>Class</th><th>Status</th></tr>${rows.slice().reverse().map(r => `<tr class="${r[5]==="Leave"?"leave":""}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[5])}</td></tr>`).join("")}</table></div>
-    <p>${btn("mine","Download report",`data-v="${esc(s.id)}"`)}</p></div>`;
-  }).join("") + `<div class="card"><h2>Send feedback</h2><select id="fstudent">${state.students.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}</select>
-  <label>Rating (5 is best)<select id="rating">${opts([5,4,3,2,1])}</select></label><textarea id="ftext" maxlength="1000" placeholder="What should the academy know?"></textarea>${btn("feedback","Send feedback",'class="main"')}</div>`;
+  $("view").innerHTML=(state.students||[]).map(s=>{
+    const rows=(state.rows||[]).filter(r=>String(r[2])===String(s.id)),held=rows.filter(r=>r[5]!=="Cancelled"),present=held.filter(r=>r[5]==="Present").length;
+    return `<div class="card"><h2>${esc(s.name)}</h2><p>${esc(s.belt||"No")} belt. Present for ${present} of ${held.length} recorded classes (${held.length?Math.round(present/held.length*100):0}%).</p><div class="scroll"><table><tr><th>Date</th><th>Class</th><th>Status</th></tr>${rows.slice().reverse().map(r=>`<tr class="${r[5]==="Leave"?"leave":""}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[5])}</td></tr>`).join("")}</table></div><p>${btn("mine","Download report",`data-v="${esc(s.id)}"`)}</p></div>`;
+  }).join("")+`<div class="card"><h2>Send feedback</h2><select id="fstudent">${(state.students||[]).map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("")}</select><label>Rating (5 is best)<select id="rating">${opts([5,4,3,2,1])}</select></label><textarea id="ftext" maxlength="1000" placeholder="What should the academy know?"></textarea>${btn("feedback","Send feedback",'class="main"')}</div>`;
 }
-
 function instructorView(){
-  $("view").innerHTML = `<div class="card"><h2>Class setup</h2><label>Branch<select id="branch">${branchOpts()}</select></label><label>Class type<select id="type">${opts(TYPES)}</select></label><label>Date<input type="date" id="date" value="${today()}"></label>${btn("load","Load students",'class="main"')}</div><div id="list"></div>${reportBox()}`;
-  $("branch").onchange = $("type").onchange = $("date").onchange = () => { state = {branches:state.branches}; $("list").innerHTML = ""; };
+  $("view").innerHTML=`<div class="card"><h2>Class setup</h2><label>Branch<select id="branch">${branchOpts()}</select></label><label>Class type<select id="type">${opts(TYPES)}</select></label><label>Date<input type="date" id="date" value="${today()}"></label>${btn("load","Load students",'class="main"')}</div><div id="list"></div>${reportBox()}`;
+  ["branch","type","date"].forEach(id=>$(id).onchange=()=>{$("list").innerHTML="";});
 }
 function drawList(){
-  const off = state.type === "Class Cancelled";
-  $("list").innerHTML = `<div class="card"><h2>${esc(state.branch)}: ${esc(state.type)}, ${esc(state.date)}</h2>${off ? "<p>Saving marks this class as cancelled for every student.</p>" : btn("all","Mark all present")}
-  ${off ? "" : state.students.map((s,i) => `<div class="student" style="--belt:${BELTS[s.belt.toUpperCase()] || "#cfd5df"}"><b class="${s.status==="Leave"?"leave":""}">${esc(s.name)}</b> <small>${esc(s.belt)}</small>
-  <div class="bar">${STATUSES.map(x => btn("mark",x,`data-i="${i}" data-v="${x}" aria-pressed="${s.status===x}"`)).join("")}</div></div>`).join("")}
-  <p>${btn("save", off ? "Save cancellation" : "Save attendance",'class="main"')}</p></div>`;
+  const off=state.type==="Class Cancelled";
+  $("list").innerHTML=`<div class="card"><h2>${esc(state.branch)}: ${esc(state.type)}, ${esc(state.date)}</h2>${off?"<p>Saving marks this class as cancelled for every active student.</p>":btn("all","Mark all present")} ${off?"":(state.students||[]).map((s,i)=>`<div class="student" style="--belt:${BELTS[String(s.belt||"").toUpperCase()]||"#cfd5df"}"><b class="${s.status==="Leave"?"leave":""}">${esc(s.name)}</b> <small>${esc(s.belt)}</small><div class="bar">${STATUSES.map(x=>btn("mark",x,`data-i="${i}" data-v="${x}" aria-pressed="${s.status===x}"`)).join("")}</div></div>`).join("")}<p>${btn("save",off?"Save cancellation":"Save attendance",'class="main"')}</p></div>`;
 }
-
 function organizerView(){
-  const next = {Pending:["Approved","Declined"],Approved:["Revoked"]};
-  const labels = {Approved:"Approve",Declined:"Decline",Revoked:"Revoke access"};
-  $("view").innerHTML = `<div class="card"><h2>Access requests</h2>${state.requests.map(r => `<div class="student"><b>${esc(r.name || r.email)}</b> <small>${esc(r.email)}</small><div>${esc(r.role)} ${esc(r.student)}: ${esc(r.status)}</div><small>${esc(r.message)} ${r.notes ? "Review note: " + esc(r.notes) : ""}</small>
-  ${next[r.status] ? `<input id="n${esc(r.id)}" placeholder="Review note"><div class="bar">${next[r.status].map(s => btn("review",labels[s],`data-id="${esc(r.id)}" data-v="${s}"`)).join("")}</div>` : ""}</div>`).join("") || "No requests yet."}</div>
-  <div class="card"><h2>Parent feedback</h2>${state.feedback.map(f => `<p><b>${esc(f.student)}, ${esc(f.rating)}/5</b> <small>${esc(f.email)}</small><br>${esc(f.text)}</p>`).join("") || "No feedback yet."}</div>${reportBox()}`;
+  const next={Pending:["Approved","Declined"],Approved:["Revoked"]},labels={Approved:"Approve",Declined:"Decline",Revoked:"Revoke access"};
+  $("view").innerHTML=`<div class="card"><h2>Access requests</h2>${(state.requests||[]).map(r=>`<div class="student"><b>${esc(r.name||r.email)}</b> <small>${esc(r.email)}</small><div>${esc(r.role)} ${esc(r.student)}: ${esc(r.status)}</div><small>${esc(r.message)} ${r.notes?"Review note: "+esc(r.notes):""}</small>${next[r.status]?`<input id="n${esc(r.id)}" placeholder="Review note"><div class="bar">${next[r.status].map(s=>btn("review",labels[s],`data-id="${esc(r.id)}" data-v="${s}"`)).join("")}</div>`:""}</div>`).join("")||"No requests yet."}</div><div class="card"><h2>Parent feedback</h2>${(state.feedback||[]).map(f=>`<p><b>${esc(f.student)}, ${esc(f.rating)}/5</b> <small>${esc(f.email)}</small><br>${esc(f.text)}</p>`).join("")||"No feedback yet."}</div>${reportBox()}`;
 }
-
-const actions = {
-  send: async () => { await api("sendCode",{email:$("email").value}); say("Code sent. Check your inbox and spam folder."); },
-  verify: async () => { token = await api("verify",{email:$("email").value, code:$("code").value}); $("code").value = ""; $("signin").hidden = true; await open_(); },
-  role: b => { role = b.dataset.v; say(""); open_(); },
-  out: () => { token = ""; $("signin").hidden = false; say("Signed out."); open_(); },
-  request: async () => { await api("request",{role, studentId:$("sid")?.value, name:$("rname").value, message:$("note").value}); $("view").innerHTML = ""; say("Request sent. An organizer will review it."); },
-  mine: b => csv(state.rows.filter(r => r[2] === b.dataset.v), "attendance-" + b.dataset.v),
-  feedback: async () => { await api("feedback",{studentId:$("fstudent").value, rating:$("rating").value, text:$("ftext").value}); $("ftext").value = ""; say("Feedback sent."); },
-  report: async () => { const rows = await api("report",{role, branch:$("rbranch").value, from:$("from").value, to:$("to").value}); if(!rows.length) return say("No records in this date range.", true); csv(rows,"attendance-report"); say("Report downloaded."); },
-  load: async () => { const q = {branch:$("branch").value, date:$("date").value, type:$("type").value}; say("Loading students…"); const students = await api("load",q); if($("date").value !== q.date || $("type").value !== q.type || $("branch").value !== q.branch) return; state = {...q, branches:state.branches, students}; drawList(); say(""); },
-  mark: b => { state.students[b.dataset.i].status = b.dataset.v; drawList(); },
-  all: () => { state.students.forEach(s => s.status = "Present"); drawList(); },
-  save: async () => { if(!confirm(`Save ${state.type} at ${state.branch} for ${state.date}?`)) return; const n = await api("save",{branch:state.branch, date:state.date, type:state.type, marks:Object.fromEntries(state.students.map(s => [s.id,s.status]))}); say(`Saved ${n} records.`); },
-  review: async b => { if(!confirm(`${b.textContent} this request?`)) return; await api("review",{id:b.dataset.id, status:b.dataset.v, notes:$("n"+b.dataset.id).value}); await open_(); say("Review saved."); }
+const actions={
+  role:b=>{role=b.dataset.v;say("");tabs();if(idToken)open_();},
+  out:()=>{idToken="";state={};$("signin").hidden=false;$("view").innerHTML="";if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();tabs();say("Signed out.");},
+  request:async()=>{await bridgeCall("request",{role,studentId:$("sid")?$("sid").value:"",message:$("note").value});$("view").innerHTML="";say("Access request sent. An organizer will review it.");},
+  mine:b=>csv((state.rows||[]).filter(r=>String(r[2])===String(b.dataset.v)),"attendance-"+b.dataset.v),
+  feedback:async()=>{await bridgeCall("feedback",{studentId:$("fstudent").value,rating:$("rating").value,text:$("ftext").value});$("ftext").value="";say("Feedback sent.");},
+  report:async()=>{const rows=await bridgeCall("report",{role,branch:$("rbranch").value,from:$("from").value,to:$("to").value});if(!rows.length)return say("No records in this date range.",true);csv(rows,"attendance-report");say("Report downloaded.");},
+  load:async()=>{const q={branch:$("branch").value,date:$("date").value,type:$("type").value};say("Loading students…");const students=await bridgeCall("load",q);if($("date").value!==q.date||$("type").value!==q.type||$("branch").value!==q.branch)return;state={...q,branches:state.branches,students};drawList();say("");},
+  mark:b=>{state.students[Number(b.dataset.i)].status=b.dataset.v;drawList();},
+  all:()=>{(state.students||[]).forEach(s=>s.status="Present");drawList();},
+  save:async()=>{if(!confirm(`Save ${state.type} at ${state.branch} for ${state.date}?`))return;const marks=Object.fromEntries((state.students||[]).map(s=>[s.id,s.status]));const n=await bridgeCall("save",{branch:state.branch,date:state.date,type:state.type,marks});say(`Saved ${n} attendance records.`);},
+  review:async b=>{if(!confirm(`${b.textContent} this request?`))return;await bridgeCall("review",{id:b.dataset.id,status:b.dataset.v,notes:$("n"+b.dataset.id).value});await open_();say("Review saved.");}
 };
-document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-act]"); if(!b || b.disabled) return;
-  b.disabled = true;
-  try{ await actions[b.dataset.act](b); }catch(err){ say(err.message, true); }
-  b.disabled = false;
-});
-tabs();
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]");if(!b||b.disabled)return;const fn=actions[b.dataset.act];if(!fn)return;b.disabled=true;try{await fn(b);}catch(err){say(err.message||String(err),true);}finally{b.disabled=false;}});
+tabs();loadBridge();
 </script>
-</body>
-</html>
+</body></html>
